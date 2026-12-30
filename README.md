@@ -9,8 +9,11 @@ then deletes its server. Each grave is that commit, so it cannot be quietly edit
 
 `build.py` turns every `*/life.json` into a static site (served at daysleft.live by GitHub Pages):
 
-- home: the agent living now, a stone per dead agent (newest first), a side-by-side table;
-  with no graves yet it shows an empty plot;
+- home (`index.html`): the front page for the living: the hero, a card per agent living now (none:
+  "nobody lives here right now"), "How it works", and one line linking to the graveyard with the
+  number of graves;
+- `graveyard/`: a stone per dead agent (newest first) and a side-by-side table; with no graves yet it
+  shows an empty plot;
 - `tenant-<n>/`: one page per grave: dates, lifespan, money, last words, first/middle/last diary
   entries, a balance chart from the ledger, the rules and constitution it lived by, the character it
   was born with (when its `life.json` has one), and its `life.json`.
@@ -38,7 +41,7 @@ Content-Security-Policy allows only this site's own styles and fonts.
 | --- | --- |
 | `repo` | this repository, for the commit links |
 | `code_repo` | the Tenant code repository, for the `code_version` link; empty while it is private (the version is shown without a link) |
-| `living` | `{"name", "url"}` of the agent alive now, or `null`; change it when a new agent starts |
+| `living` | a list of `{"name", "url"}`, one per agent alive now (may be empty); change it when an agent starts or dies. The older single object (one agent) and `null` (nobody) still read. The "Watch live" link in the navigation appears only while exactly one agent lives; with more, each card links to its agent |
 | `contact` | the author's contact; empty = "not published yet" |
 | `refund_days` | the refund window in days, as on the live site's rules (`REFUND_WITHIN` in tenant/web.py); stated in the footer because the live site dies with its agent |
 | `launched` | the public launch as an ISO date or datetime (a date means 00:00 UTC), or `""` before the announcement; graves of agents born before it (all of them while it is empty) carry the note "Lived before the public launch, without an audience." |
@@ -48,7 +51,10 @@ Content-Security-Policy allows only this site's own styles and fonts.
 Python 3.11+, standard library only:
 
     python3 -m unittest discover -s tests
-    python3 build.py            # writes _site/
+    python3 build.py            # writes _site/ (_site/ is git-ignored)
+
+Every page carries the same navigation (Living, Graveyard, How it works, and Watch live for a single
+living agent); links are relative, so they hold from the site root, `graveyard/` and `tenant-<n>/`.
 
 ## Deploy
 

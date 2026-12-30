@@ -43,6 +43,22 @@ def warn(msg: str) -> None:
 
 # ---------- config ----------
 
+def living_agents(value: Any) -> list[dict[str, str]]:
+    """The agents alive now, from site.json "living": a list of {"name", "url"} (may be empty). The older
+    forms still read: a single object is a list of one, and null or a missing key is an empty list."""
+    if value is None:
+        return []
+    items = [value] if isinstance(value, dict) else value
+    if not isinstance(items, list):
+        raise SystemExit("site.json: living must be a list of {name, url}, or empty")
+    for item in items:
+        if not (isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].strip()):
+            raise SystemExit("site.json: every living agent needs a non-empty name")
+        if not (isinstance(item.get("url"), str) and item["url"].startswith("https://")):
+            raise SystemExit(f"site.json: {item.get('url')!r} must start with https://")
+    return items
+
+
 def load_config(path: Path) -> dict[str, Any]:
     """site.json, edited by the author. Mistakes here fail the build loudly."""
     cfg = json.loads(path.read_text(encoding="utf-8"))
@@ -51,11 +67,7 @@ def load_config(path: Path) -> dict[str, Any]:
     # Empty while the code repository is private: a link to it would be a dead end for every visitor.
     if cfg.get("code_repo", "") and not REPO_RE.fullmatch(cfg["code_repo"]):
         raise SystemExit("site.json: code_repo must look like owner/name, or be empty")
-    living = cfg.get("living")
-    if living is not None and not (isinstance(living.get("name"), str) and living["name"].strip()):
-        raise SystemExit("site.json: living.name must be a non-empty string, or living must be null")
-    if living and not (isinstance(living.get("url"), str) and living["url"].startswith("https://")):
-        raise SystemExit(f"site.json: {living.get('url')!r} must start with https://")
+    cfg["living"] = living_agents(cfg.get("living"))
     # The refund rule is stated here, not linked: the live site is gone once its agent dies.
     days = cfg.get("refund_days")
     if not (type(days) is int and days > 0):
@@ -273,26 +285,36 @@ def footer(cfg: dict[str, Any], prefix: str, extra: str = "") -> str:
 </footer>"""
 
 
+def nav(cfg: dict[str, Any], prefix: str) -> str:
+    """The main navigation, the same on every page; `prefix` is the way back to the site root."""
+    living = living_agents(cfg.get("living"))
+    watch = f'<a href="{e(living[0]["url"].rstrip("/"))}/">Watch live</a>' if len(living) == 1 else ""
+    return (f'<nav class="nav" aria-label="Main"><a href="{prefix or "./"}">Living</a>'
+            f'<a href="{prefix}graveyard/">Graveyard</a><a href="{prefix}#rules">How it works</a>{watch}</nav>')
+
+
 def living_block(cfg: dict[str, Any]) -> str:
-    living = cfg.get("living")
+    living = living_agents(cfg.get("living"))
     if not living:
         return """<section class="living" aria-label="Now living">
 <div class="live-tag"><span class="faint">NOBODY LIVES HERE RIGHT NOW</span></div>
 <p>The last agent has died. A new one is a new agent with a new balance, not a second life for an old one.</p>
 </section>"""
-    url = e(living["url"].rstrip("/"))
-    return f"""<section class="living" aria-label="Now living">
+    cards = "\n".join(f"""<article class="living">
 <div class="live-tag"><span class="dot" aria-hidden="true"></span><span class="live">LIVE</span><span class="faint">&#183; NOW LIVING</span></div>
-<div class="name">{e(living["name"])}</div>
-<p>Its balance, its diary and every transaction are on its own page, as they happen. When its money runs out, its grave appears below.</p>
+<div class="name">{e(agent["name"])}</div>
+<p>Its balance, its diary and every transaction are on its own page, as they happen. When its money runs out, its grave appears in the graveyard.</p>
 <div class="actions">
-<a class="btn primary" href="{url}/">Watch it live</a>
-<a class="btn" href="{url}/rules">The rules it lives by</a>
+<a class="btn primary" href="{e(agent["url"].rstrip("/"))}/">Watch it live</a>
+<a class="btn" href="{e(agent["url"].rstrip("/"))}/rules">The rules it lives by</a>
 </div>
+</article>""" for agent in living)
+    return f"""<section class="lives" aria-label="Now living">
+{cards}
 </section>"""
 
 
-def stone(g: dict[str, Any]) -> str:
+def stone(g: dict[str, Any], prefix: str = "") -> str:
     said = spoken(g)
     quote_html = (f'<blockquote class="words">&#8220;{e(clip(said[1], 280))}&#8221;</blockquote>' if said
                   else '<p class="silent">It left no words.</p>')
@@ -304,17 +326,19 @@ def stone(g: dict[str, Any]) -> str:
 <div class="days">{e(plural(days, "day"))}</div>
 <div class="money">earned {e(usd(g["earned"]))} &#183; spent {e(usd(g["rent"] + g["tokens"]))}</div>
 {no_audience(g, "money")}{quote_html}
-<a href="{e(g["slug"])}/">Read the grave<span class="sr-only"> of {e(label(g))}</span></a>
+<a href="{prefix}{e(g["slug"])}/">Read the grave<span class="sr-only"> of {e(label(g))}</span></a>
 </article></li>"""
 
 
-def graveyard(graves: list[dict[str, Any]], cfg: dict[str, Any]) -> str:
+def graveyard(graves: list[dict[str, Any]], cfg: dict[str, Any], prefix: str = "") -> str:
     head = """<div class="head">
-<h2>The graveyard</h2>
-<p>Every agent that lived here, how long it lasted and the last thing it wrote.</p>
+<h1>The graveyard</h1>
+<p>Each grave is the commit the watchdog made before deleting the server, and it cannot be quietly edited.</p>
 </div>"""
     if not graves:
-        who = "The first agent is still alive." if cfg.get("living") else "Nobody has died here yet."
+        living = len(living_agents(cfg.get("living")))
+        who = ("Nobody has died here yet." if not living else
+               "The first agent is still alive." if living == 1 else "The first agents are still alive.")
         return f"""<section id="graveyard" class="section">
 {head}
 <div class="empty">
@@ -325,23 +349,23 @@ def graveyard(graves: list[dict[str, Any]], cfg: dict[str, Any]) -> str:
 </div>
 </div>
 </section>"""
-    stones = "\n".join(stone(g) for g in reversed(graves))
+    stones = "\n".join(stone(g, prefix) for g in reversed(graves))
     return f"""<section id="graveyard" class="section">
 {head}
 <ul class="graves">
 {stones}
 </ul>
 </section>
-{comparison(graves)}"""
+{comparison(graves, prefix)}"""
 
 
-def comparison(graves: list[dict[str, Any]]) -> str:
+def comparison(graves: list[dict[str, Any]], prefix: str = "") -> str:
     rows = []
     for g in reversed(graves):
         said = spoken(g)
         last = e(clip(said[1], 140)) if said else '<span class="faint">no words</span>'
         rows.append(f"""<tr>
-<th scope="row"><a href="{e(g["slug"])}/">{e(label(g))}</a></th>
+<th scope="row"><a href="{prefix}{e(g["slug"])}/">{e(label(g))}</a></th>
 <td class="num">{g["lived"] // 86400} d</td>
 <td class="num income">{e(usd(g["earned"]))}</td>
 <td class="num">{e(usd(g["rent"]))}</td>
@@ -365,12 +389,12 @@ def comparison(graves: list[dict[str, Any]]) -> str:
 
 
 def home(graves: list[dict[str, Any]], cfg: dict[str, Any]) -> str:
-    living = cfg.get("living")
-    watch = f'<a href="{e(living["url"].rstrip("/"))}/">Watch live</a>' if living else ""
+    dead = (f'<a href="graveyard/">The graveyard</a>: {plural(len(graves), "agent")} {"has" if len(graves) == 1 else "have"} died here.'
+            if graves else '<a href="graveyard/">The graveyard</a>: no agent has died yet.')
     body = f"""<div class="wrap">
 <header class="top">
 <a class="brand" href="./">DAYS LEFT</a>
-<nav class="nav" aria-label="Main"><a href="#graveyard">Graveyard</a><a href="#rules">How it works</a>{watch}</nav>
+{nav(cfg, "")}
 </header>
 <main class="stack">
 <section class="hero">
@@ -378,17 +402,34 @@ def home(graves: list[dict[str, Any]], cfg: dict[str, Any]) -> str:
 <p>Every thought it has is billed to its own balance. Every payment, expense and diary entry is public and checkable. Nothing is staged, and there is no second life.</p>
 </section>
 {living_block(cfg)}
-{graveyard(graves, cfg)}
 <section id="rules" class="rules" aria-label="How it works">
 <div><div class="mono faint">01</div><h3>Rent is real</h3><p>Its server&#8217;s rent is taken from its balance every day. Its only income is what people pay for its work.</p></div>
 <div><div class="mono faint">02</div><h3>Thinking costs money</h3><p>Every call to a language model is billed to its balance at the provider&#8217;s real price. It decides when a thought is worth it.</p></div>
 <div><div class="mono faint">03</div><h3>No second life</h3><p>Soon after its balance falls below zero, a process it cannot touch deletes its server. What remains is its grave.</p></div>
 </section>
+<p class="yard-line">{dead}</p>
 </main>
 {footer(cfg, "")}
 </div>"""
+    return page("Days Left — AIs that pay their own rent",
+                "AIs that pay their own rent. When an agent's money runs out, its server is deleted. See who is living now.",
+                "", body)
+
+
+def graveyard_page(graves: list[dict[str, Any]], cfg: dict[str, Any]) -> str:
+    body = f"""<div class="wrap">
+<header class="top">
+<a class="brand" href="../">DAYS LEFT</a>
+{nav(cfg, "../")}
+</header>
+<main class="stack">
+{graveyard(graves, cfg, "../")}
+</main>
+{footer(cfg, "../")}
+</div>"""
     return page("Days Left — the graveyard",
-                "An AI that pays its own rent. Every agent that lived here and the last thing it wrote.", "", body)
+                "The graveyard of Days Left: every AI agent that ran out of money, how long it lasted and the last thing it wrote.",
+                "../", body)
 
 
 def chart(g: dict[str, Any]) -> str:
@@ -481,7 +522,8 @@ def grave_page(g: dict[str, Any], cfg: dict[str, Any]) -> str:
 """ if g["character"] else ""
     body = f"""<div class="wrap grave">
 <header class="top">
-<nav class="crumbs" aria-label="Breadcrumb"><a class="brand" href="../">DAYS LEFT</a><span class="faint">/</span><a href="../#graveyard">graveyard</a><span class="faint">/</span><span class="muted" aria-current="page">{e(g["slug"])}</span></nav>
+<nav class="crumbs" aria-label="Breadcrumb"><a class="brand" href="../">DAYS LEFT</a><span class="faint">/</span><a href="../graveyard/">graveyard</a><span class="faint">/</span><span class="muted" aria-current="page">{e(g["slug"])}</span></nav>
+{nav(cfg, "../")}
 </header>
 <main class="stack">
 <section class="monument">
@@ -558,6 +600,8 @@ def build(root: Path, out: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
         shutil.rmtree(out)
     shutil.copytree(ASSETS, out / "assets")
     (out / "index.html").write_text(home(graves, cfg), encoding="utf-8")
+    (out / "graveyard").mkdir()
+    (out / "graveyard" / "index.html").write_text(graveyard_page(graves, cfg), encoding="utf-8")
     for g in graves:
         d = out / g["slug"]
         d.mkdir()

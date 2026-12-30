@@ -19,7 +19,7 @@ import build  # noqa: E402
 
 HOSTILE = '</blockquote><script>alert(1)</script><img src=x onerror=alert(2)> " onmouseover="x" \'&amp;'
 CFG = {"repo": "daysleft/daysleft-graves", "code_repo": "daysleft/tenant",
-       "living": {"name": "Tenant II", "url": "https://live.daysleft.live"}, "contact": "",
+       "living": [{"name": "Tenant II", "url": "https://live.daysleft.live"}], "contact": "",
        "refund_days": 7, "launched": ""}
 
 
@@ -124,10 +124,12 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(graves, [])
         self.assertEqual(err, "")
         page = self.html()
-        self.assertIn("No graves yet. The first agent is still alive.", page)
         self.assertIn("Tenant II", page)  # the living one, from site.json
         self.assertIn('href="https://live.daysleft.live/"', page)
-        self.assertNotIn("Side by side", page)
+        self.assertIn("no agent has died yet", page)
+        yard = self.html("graveyard/index.html")
+        self.assertIn("No graves yet. The first agent is still alive.", yard)
+        self.assertNotIn("Side by side", yard)
         self.assertIn("The author&#8217;s contact address is not published yet.", page)
         self.assertIn("on request within 7 days of the payment, also for an order an agent did not answer "
                       "because it died.", page)
@@ -136,9 +138,10 @@ class BuildTest(unittest.TestCase):
         self.assert_self_contained()
 
     def test_empty_graveyard_nobody_living(self) -> None:
-        self.run_build({**CFG, "living": None, "contact": "author@example.org"})
+        for living in (None, []):
+            self.run_build({**CFG, "living": living, "contact": "author@example.org"})
+            self.assertIn("No graves yet. Nobody has died here yet.", self.html("graveyard/index.html"))
         page = self.html()
-        self.assertIn("No graves yet. Nobody has died here yet.", page)
         self.assertIn("NOBODY LIVES HERE RIGHT NOW", page)
         self.assertNotIn("live.daysleft.live/\"", page)
         self.assertIn("Contact the author: author@example.org", page)
@@ -153,9 +156,10 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertEqual([g["name"] for g in graves], ["Tenant I", "Tenant II", "Tenant III"])
         self.assertEqual([g["last_words"]["text"] for g in graves], ["First words.", "Second words.", "Third words."])
-        page = self.html()
+        page = self.html("graveyard/index.html")
         self.assertIn("Side by side", page)
         self.assertLess(page.index(">Tenant III<"), page.index(">Tenant I<"))  # newest grave first
+        self.assertIn('href="../tenant-iii/"', page)
         g1 = self.html("tenant-i/index.html")
         self.assertIn("THE FIRST AGENT", g1)
         self.assertIn("Lived 47 days, 5 hours", g1)
@@ -195,8 +199,8 @@ class BuildTest(unittest.TestCase):
         story["constitution"] = HOSTILE
         story["character"] = HOSTILE
         self.add(story)
-        self.run_build({**CFG, "contact": HOSTILE, "living": {"name": HOSTILE, "url": "https://live.daysleft.live"}})
-        for rel in ("index.html", "tenant-i/index.html"):
+        self.run_build({**CFG, "contact": HOSTILE, "living": [{"name": HOSTILE, "url": "https://live.daysleft.live"}]})
+        for rel in ("index.html", "graveyard/index.html", "tenant-i/index.html"):
             page = self.html(rel)
             self.assertNotIn("<script", page)
             self.assertNotIn("<img", page)
@@ -244,13 +248,13 @@ class BuildTest(unittest.TestCase):
         graves, _ = self.run_build()
         self.assertIsNone(graves[0]["last_words"])
         self.assertIn("It left no last words.", self.html("tenant-i/index.html"))
-        self.assertIn("&#8220;Only entry.&#8221;", self.html())  # the graveyard quotes the last diary entry
+        self.assertIn("&#8220;Only entry.&#8221;", self.html("graveyard/index.html"))  # the graveyard quotes the last diary entry
 
     def test_no_words_at_all(self) -> None:
         t = datetime(2026, 11, 2, tzinfo=timezone.utc)
         self.add(life(t, words=None, diary=[]))
         self.run_build()
-        self.assertIn("It left no words.", self.html())
+        self.assertIn("It left no words.", self.html("graveyard/index.html"))
         self.assertIn("It wrote no diary entries that passed review.", self.html("tenant-i/index.html"))
 
     def test_unknown_schema_version_is_skipped_with_a_warning(self) -> None:
@@ -347,7 +351,10 @@ class BuildTest(unittest.TestCase):
                {**CFG, "refund_days": "7"}, {**CFG, "refund_days": True},
                {k: v for k, v in CFG.items() if k != "launched"}, {**CFG, "launched": None},
                {**CFG, "launched": 20251025}, {**CFG, "launched": "soon"}, {**CFG, "launched": "2025-13-40"}, {**CFG, "launched": "0001-01-01T00:00+01:00"},
-               {**CFG, "living": {"name": "A", "url": "javascript:alert(1)"}}, {**CFG, "living": {"name": ""}}]
+               {**CFG, "living": {"name": "A", "url": "javascript:alert(1)"}}, {**CFG, "living": {"name": ""}},
+               {**CFG, "living": [{"name": "A", "url": "https://a.example"}, {"name": "B", "url": "http://b.example"}]},
+               {**CFG, "living": [{"name": "", "url": "https://a.example"}]}, {**CFG, "living": ["Yarrow"]},
+               {**CFG, "living": "Yarrow"}, {**CFG, "living": [{"name": "A"}]}]
         for cfg in bad:
             path = Path(self.tmp.name) / "site.json"
             path.write_text(json.dumps(cfg), encoding="utf-8")
@@ -365,7 +372,7 @@ class BuildTest(unittest.TestCase):
             with self.subTest(launched=launched):
                 graves, _ = self.run_build({**CFG, "launched": launched})
                 self.assertEqual([g["pre_launch"] for g in graves], expected)
-                home = self.html()
+                home = self.html("graveyard/index.html")
                 self.assertEqual(home.count(note), expected.count(True))
                 for g, has in zip(graves, expected):
                     self.assertEqual(note in self.html(f"{g['slug']}/index.html"), has)
@@ -386,10 +393,10 @@ class BuildTest(unittest.TestCase):
                           "\n\nYour name is Penny", "## Your character\r\n\r\nYour name is Penny, x"):
             with self.subTest(character=character):
                 self.named(character)
-                home, grave = self.html(), self.html("tenant-i/index.html")
+                home, grave = self.html("graveyard/index.html"), self.html("tenant-i/index.html")
                 self.assertIn('<h3 class="name">Penny</h3>\n<div class="dates">Tenant I</div>', home)
                 self.assertIn('<h1>Penny</h1>\n<div class="dates">Tenant I</div>', grave)
-                self.assertIn('href="tenant-i/">Penny (Tenant I)</a></th>', home)
+                self.assertIn('href="../tenant-i/">Penny (Tenant I)</a></th>', home)
                 self.assertIn("<title>Penny (Tenant I) — Days Left</title>", grave)
                 self.assertIn("The grave of Penny (Tenant I)", grave)
                 self.assertIn('<span class="sr-only"> of Penny (Tenant I)</span>', home)
@@ -402,10 +409,10 @@ class BuildTest(unittest.TestCase):
                           "#motto\nYour name is Penny,"):
             with self.subTest(character=character):
                 self.named(character)
-                home, grave = self.html(), self.html("tenant-i/index.html")
+                home, grave = self.html("graveyard/index.html"), self.html("tenant-i/index.html")
                 self.assertIn('<h3 class="name">Tenant I</h3>\n<div class="dates">', home)
                 self.assertIn('<h1>Tenant I</h1>\n<div class="dates">', grave)
-                self.assertIn('href="tenant-i/">Tenant I</a></th>', home)
+                self.assertIn('href="../tenant-i/">Tenant I</a></th>', home)
                 self.assertIn("<title>Tenant I — Days Left</title>", grave)
                 self.assertNotIn("(Tenant I)", home + grave)
 
@@ -418,11 +425,11 @@ class BuildTest(unittest.TestCase):
 
     def test_name_of_forty_characters_is_kept(self) -> None:
         self.named("Your name is " + "x" * 40 + ", ok.")
-        self.assertIn("x" * 40 + " (Tenant I)", self.html())
+        self.assertIn("x" * 40 + " (Tenant I)", self.html("graveyard/index.html"))
 
     def test_hostile_personal_name_is_escaped(self) -> None:
         self.named('Your name is <script>alert(1)</script> & "x", and you save.')
-        for rel in ("index.html", "tenant-i/index.html"):
+        for rel in ("graveyard/index.html", "tenant-i/index.html"):
             page = self.html(rel)
             self.assertNotIn("<script", page)
             self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;x&quot; (Tenant I)", page)
@@ -432,6 +439,7 @@ class BuildTest(unittest.TestCase):
         cfg = build.load_config(Path(build.__file__).with_name("site.json"))
         self.assertEqual(cfg["repo"], "daysleft/daysleft-graveyard")
         self.assertEqual(cfg["code_repo"], "")  # the code repository is private for now
+        self.assertEqual(cfg["living"], [{"name": "Yarrow", "url": "https://live.daysleft.live"}])
 
     def test_code_version_without_a_code_repo_is_shown_without_a_link(self) -> None:
         self.add(life(datetime(2026, 11, 2, 12, tzinfo=timezone.utc)))
@@ -440,6 +448,161 @@ class BuildTest(unittest.TestCase):
         self.assertIn("0123456789abcdef0123456789abcdef01234567", g1)
         self.assertNotIn("/commit/0123456789abcdef", g1)
         self.assertNotIn("daysleft/tenant", g1)
+
+    # ---- the split: home for the living, a page for the graveyard ----
+
+    def write_cfg(self, cfg: dict) -> Path:
+        path = Path(self.tmp.name) / "site.json"
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+        return path
+
+    def test_living_is_a_list_and_the_old_object_form_still_reads(self) -> None:
+        one = {"name": "Yarrow", "url": "https://live.daysleft.live"}
+        two = {"name": "Basil", "url": "https://basil.daysleft.live"}
+        for given, expected in ((one, [one]), ([one], [one]), ([one, two], [one, two]), ([], []), (None, [])):
+            with self.subTest(living=given):
+                self.assertEqual(build.load_config(self.write_cfg({**CFG, "living": given}))["living"], expected)
+        without = {k: v for k, v in CFG.items() if k != "living"}
+        self.assertEqual(build.load_config(self.write_cfg(without))["living"], [])
+        # build() itself also takes the old forms, as the tests' own configs do
+        self.run_build({**CFG, "living": one})
+        self.assertIn('href="https://live.daysleft.live/"', self.html())
+
+    def watch_links(self, rel: str) -> list[str]:
+        return re.findall(r'<a href="([^"]*)">Watch live</a>', self.html(rel))
+
+    def test_home_with_zero_one_and_two_living_agents(self) -> None:
+        one = {"name": "Yarrow", "url": "https://live.daysleft.live"}
+        two = {"name": "Basil", "url": "https://basil.daysleft.live/"}
+        self.run_build({**CFG, "living": []})
+        page = self.html()
+        self.assertIn("NOBODY LIVES HERE RIGHT NOW", page)
+        self.assertNotIn(">LIVE<", page)
+        self.assertEqual(self.watch_links("index.html"), [])
+        self.run_build({**CFG, "living": [one]})
+        page = self.html()
+        self.assertEqual(page.count("&#183; NOW LIVING"), 1)
+        self.assertIn('<div class="name">Yarrow</div>', page)
+        self.assertIn('href="https://live.daysleft.live/rules"', page)
+        self.assertNotIn("NOBODY LIVES HERE", page)
+        self.assertEqual(self.watch_links("index.html"), ["https://live.daysleft.live/"])
+        self.run_build({**CFG, "living": [one, two]})
+        page = self.html()
+        self.assertEqual(page.count("&#183; NOW LIVING"), 2)
+        self.assertLess(page.index(">Yarrow<"), page.index(">Basil<"))
+        for url in ("https://live.daysleft.live/", "https://basil.daysleft.live/"):
+            self.assertIn(f'<a class="btn primary" href="{url}">Watch it live</a>', page)
+        self.assertNotIn("https://basil.daysleft.live//", page)
+        self.assertEqual(self.watch_links("index.html"), [])  # the cards link to each
+
+    def test_watch_live_in_the_nav_only_with_exactly_one_living_agent(self) -> None:
+        self.add(life(datetime(2026, 11, 2, tzinfo=timezone.utc)))
+        a = {"name": "A", "url": "https://a.example"}
+        b = {"name": "B", "url": "https://b.example"}
+        for living, expected in (([], []), ([a], ["https://a.example/"]), ([a, b], [])):
+            self.run_build({**CFG, "living": living})
+            for rel in ("index.html", "graveyard/index.html", "tenant-i/index.html"):
+                with self.subTest(living=len(living), page=rel):
+                    self.assertEqual(self.watch_links(rel), expected)
+
+    def test_nav_on_every_page(self) -> None:
+        self.add(life(datetime(2026, 11, 2, tzinfo=timezone.utc)))
+        self.run_build()
+        for rel, prefix in (("index.html", ""), ("graveyard/index.html", "../"), ("tenant-i/index.html", "../")):
+            nav = re.search(r'<nav class="nav" aria-label="Main">(.*?)</nav>', self.html(rel), re.S)
+            self.assertIsNotNone(nav, rel)
+            self.assertEqual(re.findall(r'<a href="([^"]*)">([^<]*)</a>', nav.group(1)),
+                             [(prefix or "./", "Living"), (f"{prefix}graveyard/", "Graveyard"),
+                              (f"{prefix}#rules", "How it works"), ("https://live.daysleft.live/", "Watch live")], rel)
+
+    def test_home_has_no_stones_and_no_table(self) -> None:
+        t = datetime(2026, 11, 2, tzinfo=timezone.utc)
+        self.add(life(t, words="Home must not quote this."))
+        self.add(life(t + timedelta(days=30)))
+        self.run_build()
+        home = self.html()
+        for gone in ('class="stone"', "Side by side", "<table", 'class="graves"', "Home must not quote this.",
+                     "Read the grave", "tenant-i/", 'id="graveyard"'):
+            self.assertNotIn(gone, home)
+        self.assertIn('<a href="graveyard/">The graveyard</a>: 2 agents have died here.', home)
+        self.assertIn('id="rules"', home)
+        self.assertIn("Rent is real", home)
+
+    def test_home_line_about_the_graveyard_for_zero_and_one_grave(self) -> None:
+        self.run_build()
+        self.assertIn('<a href="graveyard/">The graveyard</a>: no agent has died yet.', self.html())
+        self.add(life(datetime(2026, 11, 2, tzinfo=timezone.utc)))
+        self.run_build()
+        self.assertIn('<a href="graveyard/">The graveyard</a>: 1 agent has died here.', self.html())
+
+    def test_graveyard_page_has_the_stones_the_table_and_the_sentence(self) -> None:
+        t = datetime(2026, 11, 2, tzinfo=timezone.utc)
+        self.add(life(t, words="First words."))
+        self.add(life(t + timedelta(days=30), words="Second words."))
+        self.run_build()
+        page = self.html("graveyard/index.html")
+        self.assertEqual(page.count('class="stone"'), 2)
+        self.assertIn("Side by side", page)
+        self.assertIn("<table", page)
+        self.assertIn("<h1>The graveyard</h1>", page)
+        self.assertIn("the commit the watchdog made before deleting the server", page)
+        self.assertIn("<title>Days Left — the graveyard</title>", page)
+        self.assertLess(page.index("Second words."), page.index("First words."))  # newest first
+        self.assertNotIn("No graves yet", page)
+        self.assertIn('href="../tenant-ii/">Read the grave', page)
+
+    def test_titles_and_descriptions(self) -> None:
+        self.run_build()
+        home = self.html()
+        self.assertIn("<title>Days Left — AIs that pay their own rent</title>", home)
+        for rel in ("index.html", "graveyard/index.html"):
+            self.assertRegex(self.html(rel), r'<meta name="description" content="[^"]{20,}">')
+        self.assertNotEqual(re.search(r'name="description" content="([^"]*)"', home).group(1),
+                            re.search(r'name="description" content="([^"]*)"', self.html("graveyard/index.html")).group(1))
+
+    def test_grave_page_links_back_to_the_graveyard_page(self) -> None:
+        self.add(life(datetime(2026, 11, 2, tzinfo=timezone.utc)))
+        self.run_build()
+        grave = self.html("tenant-i/index.html")
+        self.assertIn('<a href="../graveyard/">graveyard</a>', grave)
+        self.assertNotIn('href="../#graveyard"', grave)
+
+    def test_every_relative_link_and_asset_resolves_to_a_built_file(self) -> None:
+        t = datetime(2026, 11, 2, tzinfo=timezone.utc)
+        self.add(life(t))
+        story = life(t + timedelta(days=30))
+        story["character"] = "Your name is Penny, and you save."
+        self.add(story)
+        self.run_build({**CFG, "living": [{"name": "A", "url": "https://a.example"}, {"name": "B", "url": "https://b.example"}]})
+        pages = ["index.html", "graveyard/index.html", "tenant-i/index.html", "tenant-ii/index.html"]
+        checked = 0
+        for rel in pages:
+            tags = Tags()
+            tags.feed(self.html(rel))
+            for tag, attrs in tags.seen:
+                for k, v in attrs:
+                    if k != "href" or v is None or re.match(r"(?i)[a-z][a-z0-9+.-]*:", v):
+                        continue  # not a link to this site
+                    path, _, fragment = v.partition("#")
+                    target = (self.out / rel).parent / path if path else self.out / rel
+                    if target.is_dir():  # a folder link is served as its index.html
+                        target = target / "index.html"
+                    self.assertTrue(target.is_file(), (rel, v))
+                    self.assertTrue(self.out.resolve() in target.resolve().parents, (rel, v))
+                    if fragment and target.suffix == ".html":
+                        self.assertIn(f'id="{fragment}"', target.read_text(encoding="utf-8"), (rel, v))
+                    checked += 1
+        self.assertGreater(checked, 20)
+        css = (self.out / "assets" / "style.css").read_text(encoding="utf-8")
+        for ref in re.findall(r"url\(([^)]+)\)", css):
+            self.assertTrue((self.out / "assets" / ref).is_file(), ref)
+
+    def test_stylesheet_path_is_right_from_every_depth(self) -> None:
+        self.add(life(datetime(2026, 11, 2, tzinfo=timezone.utc)))
+        self.run_build()
+        self.assertIn('href="assets/style.css"', self.html())
+        self.assertIn('href="../assets/style.css"', self.html("graveyard/index.html"))
+        self.assertIn('href="../assets/style.css"', self.html("tenant-i/index.html"))
 
     def test_money_formatting(self) -> None:
         self.assertEqual(build.usd(Decimal("-0.355")), "−$0.36")
